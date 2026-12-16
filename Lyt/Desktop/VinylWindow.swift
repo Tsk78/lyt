@@ -26,7 +26,7 @@ final class VinylWindow: NSWindow {
     private var layout: VinylLayout?
     private var loaded: String?
     private var spinning = false
-    private var period = VinylSpeed.rpm33.period
+    private var period = VinylSpeed.rpm33.screenPeriod
     private var frameRate: Float = 60
 
     private static let side = 1024.0
@@ -202,10 +202,15 @@ final class VinylWindow: NSWindow {
 
     // MARK: - turning
 
-    /// Spin up (or slow to a stop over about 1.5 s) like a real deck.
+    /// Even speeding up and slowing down: the turn's curve is a parabola, so the speed changes at a steady rate and
+    /// meets the steady turn (or stillness) exactly, with no jump where one ends and the other starts.
+    static let speedUp = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+    static let slowDown = CAMediaTimingFunction(controlPoints: 1.0 / 3, 2.0 / 3, 2.0 / 3, 1)
+
+    /// Spin up over 2 s (or coast to a stop over 3 s) at an even rate, so the turn never jumps.
     func spin(_ on: Bool, speed: VinylSpeed, frameRate: Float) {
-        let changed = speed.period != period || frameRate != self.frameRate
-        period = speed.period; self.frameRate = frameRate
+        let changed = speed.screenPeriod != period || frameRate != self.frameRate
+        period = speed.screenPeriod; self.frameRate = frameRate
         guard on != spinning || (on && changed) else { return }
         spinning = on
         let angle = (disc.presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat) ?? 0
@@ -214,11 +219,11 @@ final class VinylWindow: NSWindow {
         let speed = -2 * .pi / period // radians a second (negative: clockwise, seen from above)
         if on {
             // ease up to speed over 0.8 s, then turn steadily
-            let up = 0.8, upTurn = speed * up / 2
+            let up = 2.0, upTurn = speed * up / 2
             disc.setValue(angle + upTurn, forKeyPath: "transform.rotation.z")
             let ease = CABasicAnimation(keyPath: "transform.rotation.z")
             ease.fromValue = angle; ease.toValue = angle + upTurn; ease.duration = up
-            ease.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            ease.timingFunction = Self.speedUp
             ease.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: frameRate, preferred: frameRate)
             disc.add(ease, forKey: "up")
             let loop = CABasicAnimation(keyPath: "transform.rotation.z")
@@ -229,11 +234,12 @@ final class VinylWindow: NSWindow {
             loop.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: frameRate, preferred: frameRate)
             disc.add(loop, forKey: "spin")
         } else {
-            let down = 1.5, downTurn = speed * down / 2
+            let down = 3.0, downTurn = speed * down / 2
             disc.setValue(angle + downTurn, forKeyPath: "transform.rotation.z")
             let ease = CABasicAnimation(keyPath: "transform.rotation.z")
             ease.fromValue = angle; ease.toValue = angle + downTurn; ease.duration = down
-            ease.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ease.timingFunction = Self.slowDown
+            ease.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: frameRate, preferred: frameRate)
             disc.add(ease, forKey: "down")
         }
         CATransaction.commit()

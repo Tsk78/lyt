@@ -20,7 +20,7 @@ public enum LyricFont: String, CaseIterable, Codable, Sendable {
 
 /// The ways lyrics can be shown. Step 7 adds the rest; the switcher steps through these.
 public enum LyricStyle: String, CaseIterable, Codable, Sendable {
-    case focus, thread, wall, fisheye, trace, constellation, code, notifications, payments, map
+    case focus, thread, wall, fisheye, trace, constellation, code, notifications, payments, map, autocomplete, departures, calendar, memo, subtitles, ink, rain
     public var label: String {
         switch self {
         case .focus: "Focus"
@@ -33,6 +33,13 @@ public enum LyricStyle: String, CaseIterable, Codable, Sendable {
         case .notifications: "Alerts"
         case .payments: "Payments"
         case .map: "Map"
+        case .autocomplete: "Search"
+        case .departures: "Departures"
+        case .calendar: "Calendar"
+        case .memo: "Memo"
+        case .subtitles: "Film"
+        case .ink: "Ink"
+        case .rain: "Rain"
         }
     }
     public func step(_ by: Int) -> LyricStyle {
@@ -61,6 +68,10 @@ public struct LyricPrefs: Codable, Equatable, Sendable {
     public var learnTiming: Bool = true
     /// The Thread style reacts to what's sung: an emoji after the word ("break my heart 💔", "cry 😢")…
     public var reactions: Bool = true
+    /// Hindi lyrics in Latin letters: a romanised version when there is one, else the Devanagari romanised here.
+    public var romanise: Bool = true
+    /// When a song only has plain lyrics, time them from the line Spotify's own lyrics view highlights.
+    public var learnFromSpotify: Bool = true
 
     public init() {}
 
@@ -78,6 +89,8 @@ public struct LyricPrefs: Codable, Equatable, Sendable {
         dim = ((try? c.decodeIfPresent(Double.self, forKey: .dim)) ?? d.dim).clamped(to: 0...0.9)
         learnTiming = (try? c.decodeIfPresent(Bool.self, forKey: .learnTiming)) ?? d.learnTiming
         reactions = (try? c.decodeIfPresent(Bool.self, forKey: .reactions)) ?? d.reactions
+        romanise = (try? c.decodeIfPresent(Bool.self, forKey: .romanise)) ?? d.romanise
+        learnFromSpotify = (try? c.decodeIfPresent(Bool.self, forKey: .learnFromSpotify)) ?? d.learnFromSpotify
     }
 
     /// The colours to draw with: from the cover when asked (and there is one), else the chosen three.

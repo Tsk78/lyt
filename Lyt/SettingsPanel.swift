@@ -1,3 +1,4 @@
+import ApplicationServices
 import ServiceManagement
 import AppKit
 import LytCore
@@ -49,7 +50,6 @@ struct SettingsPanel: View {
             if showNowPlaying {
                 NowPlayingRow(player: player)
                 PlayerStatusCard(player: player, lyrics: lyrics)
-                learnTimingToggle
                 HStack {
                     if let openPlayer {
                         Button("Player", systemImage: "rectangle.inset.filled", action: openPlayer)
@@ -149,7 +149,9 @@ struct SettingsPanel: View {
     }
 
     @ViewBuilder private var generalSection: some View {
-        if !showNowPlaying { learnTimingToggle }
+        learnTimingToggle
+        spotifyToggle
+        Divider()
         Toggle("Show in Dock", isOn: $settings.prefs.showInDock)
         Toggle("Keep the screen awake while music plays", isOn: $settings.prefs.keepAwake)
         LaunchAtLoginToggle()
@@ -159,11 +161,63 @@ struct SettingsPanel: View {
         Toggle(isOn: $settings.prefs.lyrics.learnTiming) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Learn timing from the audio")
-                Text("When a song only has plain lyrics, Lyt listens on this Mac and times the lines it recognises. Nothing is recorded or sent; the speech model downloads once from Apple.")
+                Text("For songs with plain lyrics: Lyt listens on this Mac and times the lines it hears. Nothing is recorded or sent.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .toggleStyle(.switch)
+    }
+
+    @State private var canReadApps = AXIsProcessTrusted()
+    @State private var spotifyLaunch = SpotifyLyricsReader.spotifyLaunch()
+    @State private var restartingSpotify = false
+
+    private var spotifyToggle: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $settings.prefs.lyrics.learnFromSpotify) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Learn timing from Spotify's lyrics")
+                    Text("For songs with plain lyrics: open Spotify's lyrics and Lyt times its lines to the one Spotify highlights. Nothing is sent.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            if settings.prefs.lyrics.learnFromSpotify && spotifyLaunch != .readable {
+                HStack {
+                    Text(spotifyLaunch == .notRunning ? "Spotify needs to open with its lyrics readable."
+                                                      : "Spotify needs a restart for Lyt to read its lyrics.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button(restartingSpotify ? "Restarting…" : (spotifyLaunch == .notRunning ? "Open Spotify" : "Restart Spotify")) {
+                        restartingSpotify = true
+                        Task {
+                            await SpotifyLyricsReader.restartSpotifyReadable()
+                            restartingSpotify = false
+                            spotifyLaunch = SpotifyLyricsReader.spotifyLaunch()
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(restartingSpotify)
+                }
+            }
+            if settings.prefs.lyrics.learnFromSpotify && !canReadApps {
+                HStack {
+                    Text("Needs Accessibility permission.").font(.caption).foregroundStyle(.secondary)
+                    Button("Allow…") {
+                        let key = "AXTrustedCheckOptionPrompt" // kAXTrustedCheckOptionPrompt
+                        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .task {
+            // notice when the permission is given in System Settings
+            while !Task.isCancelled {
+                canReadApps = AXIsProcessTrusted()
+                if settings.prefs.lyrics.learnFromSpotify, !restartingSpotify { spotifyLaunch = SpotifyLyricsReader.spotifyLaunch() }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     /// Only when there's something to fix.

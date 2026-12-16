@@ -35,6 +35,11 @@ and the beat meter's constants (`BeatMeter.swift`). Everything else in this repo
 licensed under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Trimmed by
 `tools/trim-geonames.py`.
 
+## Unsplash photos (Unsplash License)
+
+The Rain style's views through the window, in `Lyt/RainViews/`, are photos from Unsplash used under the
+Unsplash License (https://unsplash.com/license). Each photographer is named in `Lyt/RainViews/CREDITS.md`.
+
 ## Services used at run time
 
 - Lyrics come from **LRCLIB** (https://lrclib.net). Only a song's title, artist and length are sent.

@@ -8,6 +8,8 @@ struct LyricsView: View {
     @Bindable var settings: AppSettings
     let player: PlayerBridge
     let lyrics: LyricsService
+    /// The Mac's sound, for the Memo style's waveform (only while something else is already listening).
+    let audio: AudioTap
 
     @State private var controlsShown = true
     @State private var lastMove = Date()
@@ -19,6 +21,13 @@ struct LyricsView: View {
     @State private var threadScroll = ThreadScroll()
     /// Browsing the thread: the tap-along keys rest, since the screen isn't following the song.
     private var browsingThread: Bool { look.style == .thread && threadScroll.browsing }
+    /// The song being synced by keyboard, after the Sync button beside its timing note. Syncing is on only while that
+    /// song plays: it goes off by itself on any other song and comes back when that one plays again (on repeat, say),
+    /// until Done.
+    @State private var syncSong: String?
+    private var syncing: Bool { syncSong != nil && syncSong == player.now?.trackID && lyrics.timingNote != nil }
+    /// The ↓ and ↑ keys re-time the lyrics only while syncing, and not while browsing the thread.
+    private var keysSync: Bool { syncing && !browsingThread }
 
     enum Panel { case size, font, aesthetics }
 
@@ -42,8 +51,7 @@ struct LyricsView: View {
                 topBar.opacity(controlsShown ? 1 : 0)
                 Spacer()
                 if let note = lyrics.timingNote {
-                    Text(note)
-                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                    timingBar(note)
                         .padding(.bottom, 14)
                 }
             }
@@ -66,8 +74,16 @@ struct LyricsView: View {
         .onKeyPress(.leftArrow) { player.send(.skip(seconds: -15)); return .handled }
         .onKeyPress(.rightArrow) { player.send(.skip(seconds: 15)); return .handled }
         // tap along: ↓ as each line starts, ↑ to take the last tap back
-        .onKeyPress(.downArrow) { if !browsingThread { mark { lyrics.tapNext(at: $0) } }; return .handled }
-        .onKeyPress(.upArrow) { if !browsingThread { mark { _ in lyrics.undoMark() } }; return .handled }
+        .onKeyPress(.downArrow) {
+            guard keysSync else { return .ignored }
+            mark { lyrics.tapNext(at: $0) }
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            guard keysSync else { return .ignored }
+            mark { _ in lyrics.undoMark() }
+            return .handled
+        }
         .onKeyPress(.escape) {
             guard browsingThread else { return .ignored }
             threadScroll.backToLive()
@@ -96,17 +112,25 @@ struct LyricsView: View {
         case .found:
             Group {
                 switch look.style {
-                case .focus: FocusStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .thread: ThreadStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow,
+                case .focus: FocusStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .thread: ThreadStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo,
                                          scroll: threadScroll, onSeek: playFrom, reactions: look.reactions)
-                case .wall: WallStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .fisheye: FisheyeStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .trace: TraceStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .constellation: ConstellationStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .code: CodeStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .notifications: NotificationStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .payments: PaymentStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
-                case .map: MapStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: heardNow)
+                case .wall: WallStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .fisheye: FisheyeStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .trace: TraceStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .constellation: ConstellationStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .code: CodeStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .notifications: NotificationStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .payments: PaymentStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .map: MapStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .rain: RainStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .ink: InkStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .subtitles: SubtitleStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .memo: MemoStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors,
+                                      level: audio.hearing == .listening ? { [meter = audio.meter] in meter.level } : nil, onPick: seekTo)
+                case .calendar: CalendarStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .departures: DepartureStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
+                case .autocomplete: AutocompleteStyle(lines: lyrics.lines, index: cursor.index, sung: cursor.sung, base: base, font: look.font, colors: colors, onPick: seekTo)
                 }
             }
             .task(id: lyrics.lines) { await followWords() }
@@ -117,9 +141,32 @@ struct LyricsView: View {
         }
     }
 
-    /// A line was clicked: it's being sung now.
-    private func heardNow(_ line: Int) {
-        mark { lyrics.heardNow(line: line, at: $0) }
+    /// The note on the timing, with the button that starts syncing by keyboard, or, while syncing, how to and Done.
+    private func timingBar(_ note: String) -> some View {
+        HStack(spacing: 10) {
+            if syncing {
+                Text("Syncing: press ↓ as each line starts, ↑ to take one back")
+                    .foregroundStyle(.white.opacity(0.85))
+                Button("Done") { syncSong = nil }
+            } else {
+                Text(note)
+                    .foregroundStyle(.white.opacity(0.5))
+                Button("Sync") { syncSong = player.now?.trackID; focused = true }
+                    .help("Fix the timing with the keyboard")
+            }
+        }
+        .font(.caption)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    /// A line was clicked: play the song from just before it. Only the song moves; the lyrics' timing is left alone
+    /// (timing is changed only with the ↓ and ↑ keys).
+    private func seekTo(_ line: Int) {
+        guard lyrics.lines.indices.contains(line), !lyrics.lines[line].text.trimmingCharacters(in: .whitespaces).isEmpty
+        else { return }
+        player.send(.seek(ThreadBrowse.seekTarget(lineTime: lyrics.lines[line].t, nudge: lyrics.nudge, lead: LyricsService.lead)))
+        follow()
     }
 
     /// A line was clicked while browsing the thread: play the song from just before it, then follow it live again.
@@ -172,11 +219,13 @@ struct LyricsView: View {
                 .popover(isPresented: shown(.font), arrowEdge: .bottom) { fontPanel }
 
             HStack(spacing: 2) {
-                Button { settings.prefs.lyrics.style = look.style.step(-1) } label: { Image(systemName: "chevron.left").frame(width: 26, height: 30) }
+                Button { settings.prefs.lyrics.style = look.style.step(-1) } label: { Image(systemName: "chevron.left").frame(width: 26, height: 30).contentShape(Rectangle()) }
                     .help("Previous style")
+                    .focusable(false)
                 Text(look.style.label).font(.system(size: 13, weight: .semibold)).frame(minWidth: 60)
-                Button { settings.prefs.lyrics.style = look.style.step(1) } label: { Image(systemName: "chevron.right").frame(width: 26, height: 30) }
+                Button { settings.prefs.lyrics.style = look.style.step(1) } label: { Image(systemName: "chevron.right").frame(width: 26, height: 30).contentShape(Rectangle()) }
                     .help("Next style")
+                    .focusable(false)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 6)
@@ -201,6 +250,8 @@ struct LyricsView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // clicks only: the bar's buttons never take keyboard focus, so no focus ring and the arrow keys stay with the lyrics
+        .focusable(false)
     }
 
     private func toggle(_ p: Panel) { popover = popover == p ? nil : p }
@@ -257,6 +308,12 @@ struct LyricsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Reactions", isOn: $settings.prefs.lyrics.reactions).toggleStyle(.switch)
                 Text("In Thread, an emoji after words like heart, cry, fire, rain, stars or dance.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Hindi in Latin letters", isOn: $settings.prefs.lyrics.romanise).toggleStyle(.switch)
+                Text("Picks romanised lyrics when there are some, and romanises Devanagari when there aren't.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
@@ -363,7 +420,7 @@ extension View {
             self.contentShape(Rectangle())
                 .onTapGesture { onPick(i) }
                 .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-                .help("Click when you hear this line")
+                .help("Play from this line")
         } else {
             self
         }

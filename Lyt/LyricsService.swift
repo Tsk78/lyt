@@ -41,16 +41,19 @@ final class LyricsService {
 
     /// What `TimingLearner` is doing, in a few words ("Listening…", "Getting the speech model…"); nil when idle.
     var learningNote: String?
+    /// What following Spotify's lyrics is doing ("timed 12 lines from Spotify's lyrics"); nil when it isn't.
+    var spotifyNote: String?
 
     /// One line under the lyrics about their timing, when it isn't from LRCLIB.
     var timingNote: String? {
         switch state {
         case .found(.estimated):
-            return learningNote.map { "Timing estimated · \($0) Click a line as it's sung, or press ↓ as each line starts." }
-                ?? "Timing estimated: this song only has plain lyrics. Click a line as it's sung, or press ↓ as each line starts."
+            if let spotifyNote { return "Timing estimated · \(spotifyNote)" }
+            return learningNote.map { "Timing estimated · \($0)" }
+                ?? "Timing estimated: this song only has plain lyrics."
         case .found(.learned):
             let placed = "Timing learned from the audio: \(learned.count) of \(lines.filter { !$0.text.isEmpty }.count) lines placed"
-            return learningNote.map { "\(placed) · \($0)" } ?? placed
+            return (spotifyNote ?? learningNote).map { "\(placed) · \($0)" } ?? placed
         default:
             return nil
         }
@@ -63,14 +66,16 @@ final class LyricsService {
     var canLearn: Bool { state == .found(.estimated) || state == .found(.learned) }
 
     /// Call whenever what's playing may have changed.
-    func follow(_ now: NowPlaying?) {
+    func follow(_ now: NowPlaying?, romanise: Bool = true) {
         guard let now else {
             songKey = nil; task?.cancel(); lines = []; baseLines = []; learned = [:]; pins = [:]; state = .idle; nudge = 0
             return
         }
         let key = "\(LyricsLibrary.norm(now.artist))|\(LyricsLibrary.norm(now.title))|\(Int(now.duration.rounded()))"
-        guard key != songKey else { return }
+        guard key != songKey || romanise != romanised else { return }
         songKey = key
+        romanised = romanise
+        let cacheKey = key + (romanise ? "|latin" : "")
         duration = now.duration
         nudge = 0
         if DemoSong.on {
@@ -79,7 +84,7 @@ final class LyricsService {
             return
         }
         task?.cancel()
-        if let hit = cache[key] {
+        if let hit = cache[cacheKey] {
             apply(hit)
             return
         }
@@ -87,11 +92,12 @@ final class LyricsService {
         state = .loading
         let plainOnly = plainOnly
         task = Task { [weak self] in
-            let result = await LyricsLookup.find(title: now.title, artist: now.artist, duration: now.duration, plainOnly: plainOnly)
+            let result = await LyricsLookup.find(title: now.title, artist: now.artist, duration: now.duration, plainOnly: plainOnly,
+                                                 romanised: romanise)
             guard let self, !Task.isCancelled, self.songKey == key else { return }
             switch result {
             case .success(let found):
-                self.cache[key] = found
+                self.cache[cacheKey] = found
                 self.apply(found)
                 Self.log.notice("lyrics for \(now.title, privacy: .public): \(found.timing.rawValue, privacy: .public), \(found.lines.count) lines, from \(found.source, privacy: .public)")
             case .failure(let f):
@@ -100,6 +106,9 @@ final class LyricsService {
             }
         }
     }
+
+    /// Whether the lyrics showing were looked up for Hindi in Latin letters.
+    private var romanised = true
 
     private func apply(_ found: LyricsLookup.Found) {
         baseLines = found.lines
@@ -149,6 +158,14 @@ final class LyricsService {
                 Self.log.notice("line \(line) marked: lyrics shifted \(self.nudge, format: .fixed(precision: 1)) s")
             }
         }
+    }
+
+    /// Spotify's lyrics view highlighted `line` at player position `position`: pinned there, like a click, but with
+    /// no allowance for reaction time and nothing to undo.
+    func fromSpotify(line: Int, at position: Double) {
+        guard canLearn, lines.indices.contains(line), !lines[line].text.isEmpty else { return }
+        pins = LyricAlign.pin(line, at: max(0, position - nudge), to: pins)
+        relearn(LyricAlign.merge(old: learned, new: [:], pinned: pins), save: true)
     }
 
     /// Tap-along (↓): the next line starts now. That's the line after the last one marked, if that was recent;

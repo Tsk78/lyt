@@ -64,13 +64,16 @@ public enum LyricsLibrary {
     }
 
     /// The best record for a song we know: word timing first, then line timing, then the closest length and title.
-    public static func pick(_ hits: [LyricsHit], title: String, artist: String, duration: Double) -> LyricsHit? {
-        ranked(hits, title: title, artist: artist, duration: duration).first
+    public static func pick(_ hits: [LyricsHit], title: String, artist: String, duration: Double, romanised: Bool = false) -> LyricsHit? {
+        ranked(hits, title: title, artist: artist, duration: duration, romanised: romanised).first
     }
 
-    /// All records, best first (same scoring as `pick`).
-    public static func ranked(_ hits: [LyricsHit], title: String, artist: String, duration: Double) -> [LyricsHit] {
+    /// All records, best first (same scoring as `pick`). `romanised`: when some entries are in Devanagari, one
+    /// already written in Latin letters is preferred.
+    public static func ranked(_ hits: [LyricsHit], title: String, artist: String, duration: Double, romanised: Bool = false) -> [LyricsHit] {
         let agree = agreement(hits)
+        let text: (LyricsHit) -> String = { $0.syncedLyrics ?? $0.plainLyrics ?? "" }
+        let anyDevanagari = romanised && hits.contains { Romanise.hasDevanagari(text($0)) }
         let wt = norm(title), wa = norm(artist).split(separator: " ").first.map(String.init) ?? ""
         func score(_ h: LyricsHit) -> Double {
             var s: Double = switch h.timing { case .words: 120; case .lines: 100; case .learned, .estimated: 30; case .none: 0 }
@@ -85,6 +88,10 @@ public enum LyricsLibrary {
             // lyrics that other entries for the song share beat a lone entry (say, another language's version
             // uploaded under the same title), even one with better timing
             s += Double(min(4, agree[h.id] ?? 0)) * 15
+            if anyDevanagari {
+                let t = text(h)
+                if !t.isEmpty && !Romanise.hasDevanagari(t) && t.contains(where: { $0.isASCII && $0.isLetter }) { s += 45 }
+            }
             if duration > 0 && h.duration <= 0 {
                 s -= 30 // length unknown: counts as about 7–8 s off, so a close known length wins
             }
@@ -96,7 +103,9 @@ public enum LyricsLibrary {
     /// For each entry that carries lyrics, how many other entries have mostly the same words.
     static func agreement(_ hits: [LyricsHit]) -> [Int: Int] {
         let words: [(Int, Set<Substring>)] = hits.compactMap { h in
-            let text = (h.syncedLyrics ?? h.plainLyrics ?? "").lowercased().replacing(/\[[^\]]*\]/, with: " ")
+            // compared in Latin letters, so the Devanagari and romanised versions of a song agree
+            let raw = h.syncedLyrics ?? h.plainLyrics ?? ""
+            let text = (Romanise.hasDevanagari(raw) ? Romanise.hindi(raw) : raw).lowercased().replacing(/\[[^\]]*\]/, with: " ")
             let set = Set(text.split { !$0.isLetter && !$0.isNumber })
             return set.count >= 5 ? (h.id, set) : nil
         }

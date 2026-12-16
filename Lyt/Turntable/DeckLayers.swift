@@ -127,11 +127,11 @@ final class DeckLayerView: NSView {
         let speed = -2 * .pi / period
         let rate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         if on {
-            let up = 0.6, upTurn = speed * up / 2
+            let up = 2.0, upTurn = speed * up / 2
             disc.setValue(angle + upTurn, forKeyPath: "transform.rotation.z")
             let ease = CABasicAnimation(keyPath: "transform.rotation.z")
             ease.fromValue = angle; ease.toValue = angle + upTurn; ease.duration = up
-            ease.timingFunction = CAMediaTimingFunction(name: .easeIn); ease.preferredFrameRateRange = rate
+            ease.timingFunction = VinylWindow.speedUp; ease.preferredFrameRateRange = rate
             disc.add(ease, forKey: "up")
             let loop = CABasicAnimation(keyPath: "transform.rotation.z")
             loop.fromValue = angle + upTurn; loop.toValue = angle + upTurn - 2 * .pi
@@ -140,11 +140,11 @@ final class DeckLayerView: NSView {
             loop.fillMode = .forwards; loop.preferredFrameRateRange = rate
             disc.add(loop, forKey: "spin")
         } else {
-            let down = 1.2, downTurn = speed * down / 2
+            let down = 3.0, downTurn = speed * down / 2
             disc.setValue(angle + downTurn, forKeyPath: "transform.rotation.z")
             let ease = CABasicAnimation(keyPath: "transform.rotation.z")
             ease.fromValue = angle; ease.toValue = angle + downTurn; ease.duration = down
-            ease.timingFunction = CAMediaTimingFunction(name: .easeOut); ease.preferredFrameRateRange = rate
+            ease.timingFunction = VinylWindow.slowDown; ease.preferredFrameRateRange = rate
             disc.add(ease, forKey: "down")
         }
         CATransaction.commit()

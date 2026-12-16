@@ -88,12 +88,39 @@ struct MapStyle: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .task { if await Self.loadFull() { loaded += 1 } }
-        // the next line's street route, fetched ahead (the map fetches its own line's)
+        // the next line's street route, fetched ahead (the map fetches its own line's), and the next place's map
         .task(id: at) {
             let i = at + 1
             guard i < lines.count else { return }
             await Self.fetchStreets(plan.place[i], i)
+            if let j = (i..<lines.count).first(where: { plan.place[$0] != plan.place[at] }) {
+                await Self.preload(plan.place[j], line: j)
+            }
         }
+    }
+
+    /// Places whose map has been drawn ahead this session.
+    @MainActor private static var preloaded: Set<String> = []
+
+    /// Draws the map the camera will fly to into a snapshot nobody sees, so its tiles are already loaded and the map
+    /// isn't an empty grid for the first seconds after the flight.
+    @MainActor static func preload(_ p: Place, line: Int) async {
+        guard preloaded.insert(p.name).inserted else { return }
+        let o = MKMapSnapshotter.Options()
+        o.camera = camera(for: p, line: line)
+        o.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
+        o.size = CGSize(width: 900, height: 560)
+        o.appearance = NSAppearance(named: .darkAqua)
+        _ = try? await MKMapSnapshotter(options: o).start()
+    }
+
+    /// Where the camera sits for a line: over the middle of its walk, turned a little per line.
+    static func camera(for p: Place, line: Int) -> MKMapCamera {
+        let route = route(for: p, line: line)
+        let mid = route.isEmpty ? CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon) : route[route.count / 2]
+        // 40°, not steeper: from about 45° MapKit draws far more of the scene towards the horizon, and the frame rate
+        // halves (measured with the Metal HUD: median 98 fps at 40°, 42–48 fps at 45–58°) for little visible gain
+        return MKMapCamera(lookingAtCenter: mid, fromDistance: p.distance, pitch: 40, heading: Double((line * 37) % 360))
     }
 
     /// Fetches and keeps the street route for a place and line, once.
@@ -240,6 +267,8 @@ struct RouteMap: View {
 
     @State private var camera: MapCameraPosition = .automatic
     @State private var pulse = false
+    /// The map is faded out while the camera jumps to a new place.
+    @State private var hidden = false
     /// Bumped when the street route arrives.
     @State private var loaded = 0
 
@@ -263,6 +292,7 @@ struct RouteMap: View {
         .mapStyle(.standard(elevation: .realistic, emphasis: .muted, pointsOfInterest: .excludingAll))
         .mapControlVisibility(.hidden)
         .environment(\.colorScheme, .dark)
+        .opacity(hidden ? 0 : 1)
         .allowsHitTesting(false)
         .onChange(of: Spot(place: place, line: line), initial: true) { old, new in
             fly(moved: old.place != new.place, first: old == new)
@@ -283,11 +313,25 @@ struct RouteMap: View {
 
     /// A short turn within a place, a flight when the place changes; no animation the first time.
     private func fly(moved: Bool, first: Bool) {
-        let route = MapStyle.route(for: place, line: line)
-        let mid = route.isEmpty ? CLLocationCoordinate2D(latitude: place.lat, longitude: place.lon) : route[route.count / 2]
-        let cam = MapCamera(centerCoordinate: mid, distance: place.distance, heading: Double((line * 37) % 360), pitch: 58)
+        let cam = MapCamera(MapStyle.camera(for: place, line: line))
         if first { camera = .camera(cam); return }
-        withAnimation(.easeInOut(duration: moved ? 2.4 : 1.2)) { camera = .camera(cam) }
+        guard moved else {
+            withAnimation(.easeInOut(duration: 1.2)) { camera = .camera(cam) }
+            return
+        }
+        // a new place: a flight across the world shows an empty grid for most of the way while it loads every zoom
+        // level it passes, so fade out, jump there (its tiles were loaded ahead by `MapStyle.preload`), and fade in
+        // with a short settle
+        Task { @MainActor in
+            withAnimation(.easeIn(duration: 0.3)) { hidden = true }
+            try? await Task.sleep(for: .milliseconds(320))
+            var near = cam
+            near.distance *= 1.35
+            camera = .camera(near)
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeOut(duration: 0.5)) { hidden = false }
+            withAnimation(.easeOut(duration: 1.4)) { camera = .camera(cam) }
+        }
     }
 
     private var dot: some View {
@@ -311,3 +355,4 @@ struct RouteMap: View {
         .shadow(color: .black.opacity(0.5), radius: 3, y: 2)
     }
 }
+

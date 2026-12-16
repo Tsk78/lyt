@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let audio = AudioTap()
     let lyrics = LyricsService()
     private var learner: TimingLearner?
+    private(set) var spotifyReader: SpotifyLyricsReader?
     private var glow: GlowController?
     private var keepAwake: KeepAwake?
     private var vinyl: VinylController?
@@ -52,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnyView(NowPlayingView(settings: settings, player: player, audio: audio, lyrics: lyrics, openLyrics: { [unowned self] in openLyrics() }))
     }
     private lazy var lyricsWindow = BleedWindowController(autosaveName: "LytLyrics") { [unowned self] in
-        AnyView(LyricsView(settings: settings, player: player, lyrics: lyrics))
+        AnyView(LyricsView(settings: settings, player: player, lyrics: lyrics, audio: audio))
     }
 
     private lazy var crate = CrateStore(player: player)
@@ -68,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Look up lyrics whenever the song changes.
     private func followLyrics() {
         withObservationTracking {
-            lyrics.follow(player.now)
+            lyrics.follow(player.now, romanise: settings.prefs.lyrics.romanise)
         } onChange: { [weak self] in
             Task { @MainActor in self?.followLyrics() }
         }
@@ -154,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saverExport = SaverExport(player: player, lyrics: lyrics)
         _ = crate // start collecting records for the crate
         learner = TimingLearner(settings: settings, player: player, lyrics: lyrics, audio: audio)
+        spotifyReader = SpotifyLyricsReader(settings: settings, player: player, lyrics: lyrics)
         player.wantsFastPolling = { [unowned self] in lyricsShowing() }
         if CommandLine.arguments.contains("--open-player") { openPlayer() }
         if CommandLine.arguments.contains("--open-lyrics") { openLyrics() }

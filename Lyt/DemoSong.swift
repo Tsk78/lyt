@@ -54,7 +54,8 @@ enum DemoSong {
     [02:34.00]Don't let my heart go dark below
     [02:38.00]We were dancing in the rain in Lisbon
     [02:42.00]Counting all the stars we know
-    [02:46.00]
+    [02:46.00]Oh, oh
+    [02:52.00]
     """
 
     static func lines() -> [LyricLine] { LyricsTime.withWords(LyricsParse.lrc(lrc)) }

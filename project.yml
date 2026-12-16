@@ -13,9 +13,13 @@ targets:
     platform: macOS
     sources:
       - path: Lyt
-        excludes: ["Scenes/**"]
+        excludes: ["Scenes/**", "RainViews/**"]
       # rendered rooms for the desktop vinyl (mac/Scenes/build.py), kept as folders: Scenes/<scene>-<framing>/
       - path: Lyt/Scenes
+        type: folder
+        buildPhase: resources
+      # the views through the rain style's window (photos from Unsplash, see RainViews/CREDITS.md)
+      - path: Lyt/RainViews
         type: folder
         buildPhase: resources
     dependencies:

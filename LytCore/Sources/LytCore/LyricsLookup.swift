@@ -36,7 +36,10 @@ public enum LyricsLookup {
         return URLSession(configuration: c)
     }()
 
-    public static func find(title: String, artist: String, duration: Double, plainOnly: Bool = false, session: URLSession = session) async -> Result<Found, Failure> {
+    /// `romanised`: Hindi in Latin letters, picking a romanised entry when there is one and romanising Devanagari
+    /// when there isn't.
+    public static func find(title: String, artist: String, duration: Double, plainOnly: Bool = false, romanised: Bool = false,
+                            session: URLSession = session) async -> Result<Found, Failure> {
         async let byFields = search(["track_name": title, "artist_name": artist], session)
         async let byText = search(["q": "\(title) \(artist)"], session)
         let results = await [byFields, byText]
@@ -48,9 +51,10 @@ public enum LyricsLookup {
         if hits.isEmpty, case .failure(let f) = results[0] { return .failure(f) }
 
         // best first; the search reply carries each entry's lyrics, so nothing more to fetch
-        for best in LyricsLibrary.ranked(hits.filter { $0.instrumental != true }, title: title, artist: artist, duration: duration) {
+        for best in LyricsLibrary.ranked(hits.filter { $0.instrumental != true }, title: title, artist: artist, duration: duration, romanised: romanised) {
             if plainOnly && best.syncedLyrics == nil { continue } // testing needs the real timing to compare with
-            let (lines, timing) = LyricsLibrary.lines(from: best, duration: duration, plainOnly: plainOnly)
+            var (lines, timing) = LyricsLibrary.lines(from: best, duration: duration, plainOnly: plainOnly)
+            if romanised { lines = lines.map(Romanise.line) }
             if timing == .none { continue }
             let length = best.duration > 0 ? "\(Int(best.duration)) s" : "length unknown"
             var found = Found(lines: lines, timing: timing, source: "\(best.trackName) · \(best.artistName) · \(best.albumName ?? "?") · \(length) · #\(best.id)")

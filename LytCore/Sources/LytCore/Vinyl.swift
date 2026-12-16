@@ -125,6 +125,9 @@ public enum VinylSpeed: String, Codable, CaseIterable, Sendable {
     public var label: String { switch self { case .rpm33: "33⅓"; case .rpm45: "45"; case .rpm78: "78" } }
     /// Seconds per turn.
     public var period: Double { 60 / rpm }
+    /// Seconds per turn on screen. Real speeds (up to 1.3 turns a second) flicker and judder on a display, so the
+    /// record turns far slower, the three speeds still in the same order.
+    public var screenPeriod: Double { switch self { case .rpm33: 7; case .rpm45: 5.2; case .rpm78: 3.6 } }
 }
 
 /// Where the sleeve and the record land in a rendered scene (scene.json, written by mac/Scenes/build.py).

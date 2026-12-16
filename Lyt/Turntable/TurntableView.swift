@@ -81,7 +81,7 @@ struct TurntableView: View {
             let holding = held.map { $0.until > ctx.date } ?? false
             DeckLayers(art: deckArt(g), record: recordImage(side: Int(g.recordR * 4)),
                        spinning: (playing || holding) && onRecord && dragAngle == nil,
-                       period: prefs.speed.period, arm: target, dragging: dragAngle != nil, visible: visible)
+                       period: prefs.speed.screenPeriod, arm: target, dragging: dragAngle != nil, visible: visible)
         }
         .frame(width: side, height: side)
         .contentShape(Rectangle())
@@ -357,13 +357,15 @@ private struct SidePanel: View {
                 }
             }
         case .lyrics:
-            let i = index
+            // the line may belong to the last song, which had more lines: keep it inside this one
+            let i = min(index, lyrics.lines.count - 1)
             VStack(alignment: .leading, spacing: 18) {
                 if lyrics.lines.isEmpty {
                     song
                 } else {
                     ForEach(max(0, i - 1)...min(lyrics.lines.count - 1, max(0, i) + 2), id: \.self) { k in
-                        Text(lyrics.lines[k].text.isEmpty ? "♪" : lyrics.lines[k].text)
+                        let text = lyrics.lines.indices.contains(k) ? lyrics.lines[k].text : ""
+                        Text(text.isEmpty ? "♪" : text)
                             .font(.system(size: k == i ? 30 : 22, weight: k == i ? .semibold : .regular, design: .serif))
                             .foregroundStyle(.white.opacity(k == i ? 0.95 : 0.35))
                             .fixedSize(horizontal: false, vertical: true)
