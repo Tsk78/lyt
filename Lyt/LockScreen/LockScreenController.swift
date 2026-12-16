@@ -14,6 +14,9 @@ final class LockScreenController {
     private let lyrics: LyricsService
     private var window: NSWindow?
     private var volume: OutputVolume?
+    /// The screen is locked (the card belongs on it), and whether a screen saver is covering it right now.
+    private var isLocked = false
+    private var saverRunning = false
 
     init(settings: AppSettings, player: PlayerBridge, lyrics: LyricsService) {
         self.settings = settings
@@ -37,9 +40,29 @@ final class LockScreenController {
         dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.unlocked() }
         }
+        // a screen saver that asks for the password locks the screen too: the card would sit on top of the saver,
+        // so it steps aside while the saver runs and comes back on the lock screen when it stops
+        dnc.addObserver(forName: .init("com.apple.screensaver.didstart"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saverStarted() }
+        }
+        dnc.addObserver(forName: .init("com.apple.screensaver.didstop"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saverStopped() }
+        }
+    }
+
+    private func saverStarted() {
+        saverRunning = true
+        hide()
+    }
+
+    private func saverStopped() {
+        saverRunning = false
+        if isLocked { locked() }
     }
 
     private func locked() {
+        isLocked = true
+        guard !saverRunning else { return }
         // testing only: LYT_DEBUG_LOCK=1 shows the card whatever the setting, and captures the screen after 4 s
         let debug = ProcessInfo.processInfo.environment["LYT_DEBUG_LOCK"] != nil
         guard settings.prefs.lockScreen.on || debug, SkyLight.available else { return }
@@ -121,6 +144,11 @@ final class LockScreenController {
     }
 
     private func unlocked() {
+        isLocked = false
+        hide()
+    }
+
+    private func hide() {
         window?.orderOut(nil)
         window = nil
         volume?.stop()
