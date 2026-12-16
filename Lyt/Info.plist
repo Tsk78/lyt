@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Lyt</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Lyt</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Lyt reads what Spotify or Music is playing so the light can take the cover's colours, and sends play, pause and skip when you press them.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Lyt listens to the sound your Mac plays to find the beat, so the light can pulse with it, and, for songs with plain lyrics, to time them with on-device speech recognition. Nothing is recorded, saved or sent.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>For songs that only have plain lyrics, Lyt recognises the sung words on this Mac to time the lines. Nothing is sent anywhere.</string>
+</dict>
+</plist>

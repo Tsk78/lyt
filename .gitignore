@@ -1,0 +1,15 @@
+# build output and the generated project (xcodegen makes it from project.yml)
+build*/
+Lyt.xcodeproj/
+LytCore/.build/
+LytCore/.swiftpm/
+.build/
+.swiftpm/
+xcuserdata/
+.DS_Store
+
+# working notes and private art, kept on this Mac only
+plans/
+Scenes/art/*
+!Scenes/art/README.md
+!Scenes/art/frame-lyt.png
