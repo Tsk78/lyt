@@ -113,7 +113,11 @@ struct SettingsPanel: View {
                     ForEach(AnimationMode.allCases, id: \.self) { Text($0.label) }
                 }.labelsHidden().fixedSize()
             }
-            if settings.prefs.motion == .musicSync { hearingNote }
+            if settings.prefs.motion == .musicSync || settings.prefs.motion == .lyrics { hearingNote }
+            if settings.prefs.motion == .lyrics {
+                Text("The light swells on each sung word and breathes with the beat between lines. Works best with word-timed lyrics.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Toggle("Notch compatibility", isOn: $settings.prefs.notchCompatible)
 
             VStack(alignment: .leading, spacing: 2) {

@@ -21,6 +21,7 @@ final class AppSettings {
         if DemoSong.on {
             var p = Prefs()
             if let s = ProcessInfo.processInfo.environment["LYT_DEMO_STYLE"].flatMap(LyricStyle.init(rawValue:)) { p.lyrics.style = s }
+            if let m = ProcessInfo.processInfo.environment["LYT_DEMO_MOTION"].flatMap(AnimationMode.init(rawValue:)) { p.motion = m }
             prefs = p
             return
         }

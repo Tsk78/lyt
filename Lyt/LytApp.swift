@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.applyDockPolicy()
-        glow = GlowController(settings: settings, player: player, audio: audio)
+        glow = GlowController(settings: settings, player: player, audio: audio, pulse: LyricPulse(player: player, lyrics: lyrics))
         keepAwake = KeepAwake(settings: settings, player: player)
         vinyl = VinylController(settings: settings, player: player, audio: audio, lyrics: lyrics)
         followLyrics()

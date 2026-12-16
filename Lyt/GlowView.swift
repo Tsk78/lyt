@@ -42,7 +42,17 @@ final class GlowView: NSView {
         /// 0...1 from the beat, or -1 for none
         var level: Float = -1
         var colors = [SIMD4<Float>](repeating: .zero, count: 16)
+        /// Lyrics animation, per running ripple: seconds since the word, strength (0 for none), start, direction × span
+        var waves = [SIMD4<Float>](repeating: .zero, count: WordPulse.most)
         var locations = [Float](repeating: 0, count: 16) // = maxStops
+        /// Lyrics animation: the colour the sung words light up in (the album's second colour)
+        var voice = SIMD3<Float>(1, 1, 1)
+        /// Lyrics animation: how far the light has breathed in over the sung line (0...1)
+        var breath: Float = 0
+        /// Lyrics animation: how much the voice's colour has flooded the light (0 in instrumental gaps, 1 while singing),
+        /// spreading out from where this section's ripples start
+        var vocal: Float = 0
+        var origin: Float = 0
     }
 
     private let device = MTLCreateSystemDefaultDevice()
@@ -55,10 +65,13 @@ final class GlowView: NSView {
     private var uniforms = Uniforms()
     private var link: CADisplayLink?
     private let start = CACurrentMediaTime()
+    private var lastTick = CACurrentMediaTime()
     private let meter: SharedMeter
+    private let pulse: LyricPulse
 
-    init(meter: SharedMeter) {
+    init(meter: SharedMeter, pulse: LyricPulse) {
         self.meter = meter
+        self.pulse = pulse
         super.init(frame: .zero)
         metal.device = device
         metal.pixelFormat = .bgra8Unorm
@@ -81,6 +94,12 @@ final class GlowView: NSView {
             uniforms.colors[i] = SIMD4(Float(s.color.r), Float(s.color.g), Float(s.color.b), 1)
             uniforms.locations[i] = Float(s.location)
         }
+        // the sung words' colour: the album's second colour, or a pale one if it's too like the first
+        let p = c.colors.primary, q = c.colors.secondary
+        let apart = abs(p.r - q.r) + abs(p.g - q.g) + abs(p.b - q.b)
+        uniforms.voice = apart > 0.35
+            ? SIMD3(Float(q.r), Float(q.g), Float(q.b))
+            : SIMD3(Float(p.r * 0.4 + 0.6), Float(p.g * 0.4 + 0.6), Float(p.b * 0.4 + 0.6))
         rebuildMaskIfNeeded()
         updateLink(restart: true)
         draw()
@@ -104,7 +123,7 @@ final class GlowView: NSView {
         if moving, window != nil, link == nil {
             let l = displayLink(target: self, selector: #selector(tick))
             // a beat needs 60 frames a second to land on time; a slow drift looks the same at 30
-            let fps: Float = config?.beat == true ? 60 : 30
+            let fps: Float = config?.beat == true || config?.prefs.motion == .lyrics ? 60 : 30
             l.preferredFrameRateRange = CAFrameRateRange(minimum: fps * 2 / 3, maximum: fps, preferred: fps)
             l.add(to: .main, forMode: .common)
             link = l
@@ -114,6 +133,9 @@ final class GlowView: NSView {
             uniforms.turn = 0
             uniforms.opacity = 1
             uniforms.level = -1
+            uniforms.breath = 0
+            uniforms.vocal = 0
+            for k in uniforms.waves.indices { uniforms.waves[k] = .zero }
         }
     }
 
@@ -122,13 +144,32 @@ final class GlowView: NSView {
         let t = CACurrentMediaTime() - start
         let period = c.prefs.motion == .flow ? 14.0 : 9.0
         uniforms.turn = Float((t / period).truncatingRemainder(dividingBy: 1))
-        if c.prefs.motion == .musicSync && c.beat {
-            uniforms.level = Float(meter.level)
+        // Lyrics: each sung word sends a ripple round the edge in the voice's colour; the light breathes in over each
+        // sung line; the voice's colour floods in while someone sings and drains in the gaps; the beat steps back
+        let lyric = c.prefs.motion == .lyrics ? pulse.state() : LyricPulse.State()
+        let waves = lyric.waves
+        // the spots are the screen's corners and the middles of its edges, so where they fall depends on its shape
+        let w = Double(bounds.width), h = Double(bounds.height)
+        func around(_ spot: Int) -> Float { Float(WordPulse.around(spot: spot, width: max(w, 1), height: max(h, 1))) }
+        for k in uniforms.waves.indices {
+            uniforms.waves[k] = k < waves.count
+                ? SIMD4(Float(waves[k].age), Float(waves[k].strength), around(waves[k].spot), Float(waves[k].direction * waves[k].span))
+                : .zero
+        }
+        let now = CACurrentMediaTime(), dt = min(0.1, now - lastTick)
+        lastTick = now
+        uniforms.breath = Float(lyric.breath)
+        // the colour floods in over 0.6 s when the singing starts, and drains over 1.5 s when it stops
+        let step = Float(dt) / (lyric.singing ? 0.6 : 1.5)
+        uniforms.vocal = lyric.singing ? min(1, uniforms.vocal + step) : max(0, uniforms.vocal - step)
+        if let s = lyric.spot { uniforms.origin = around(s) }
+        if (c.prefs.motion == .musicSync || c.prefs.motion == .lyrics) && c.beat {
+            uniforms.level = Float(c.prefs.motion == .lyrics ? meter.level * (1 - 0.7 * Double(uniforms.vocal)) : meter.level)
             uniforms.opacity = 1
         } else {
             // Music Sync without the beat (not allowed, or nothing to hear) breathes gently instead
             uniforms.level = -1
-            uniforms.opacity = c.prefs.motion == .musicSync ? Float(0.85 + 0.15 * cos(t * .pi / 1.4)) : 1
+            uniforms.opacity = c.prefs.motion == .musicSync || c.prefs.motion == .lyrics ? Float(0.85 + 0.15 * cos(t * .pi / 1.4)) : 1
         }
         draw()
     }
@@ -142,10 +183,12 @@ final class GlowView: NSView {
         pass.colorAttachments[0].storeAction = .store
         guard let enc = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         enc.setRenderPipelineState(pipeline)
-        var head = (uniforms.turn, uniforms.opacity, uniforms.count, uniforms.level)
+        var head = (uniforms.turn, uniforms.opacity, uniforms.count, uniforms.level, Float(WordPulse.life), Int32(WordPulse.most),
+                    uniforms.voice.x, uniforms.voice.y, uniforms.voice.z, uniforms.breath, uniforms.vocal, uniforms.origin)
         enc.setFragmentBytes(&head, length: MemoryLayout.size(ofValue: head), index: 0)
         uniforms.colors.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
         uniforms.locations.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+        uniforms.waves.withUnsafeBytes { enc.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
         enc.setFragmentTexture(maskTexture, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
@@ -181,7 +224,8 @@ final class GlowView: NSView {
     #include <metal_stdlib>
     using namespace metal;
 
-    struct Head { float turn; float opacity; int count; float level; };
+    struct Head { float turn; float opacity; int count; float level; float life; int waves;
+                  float vr; float vg; float vb; float breath; float vocal; float origin; };
     struct VOut { float4 pos [[position]]; float2 uv; };
 
     vertex VOut glowVertex(uint vid [[vertex_id]]) {
@@ -196,6 +240,7 @@ final class GlowView: NSView {
                                  constant Head &h [[buffer(0)]],
                                  constant float4 *colors [[buffer(1)]],
                                  constant float *locs [[buffer(2)]],
+                                 constant float4 *waves [[buffer(3)]],
                                  texture2d<float> mask [[texture(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float a = mask.sample(s, in.uv).r;
@@ -203,12 +248,39 @@ final class GlowView: NSView {
             // on a kick the light reaches further in and burns brighter; between kicks it pulls back to the edge
             a = min(1.0, pow(a, mix(1.6, 0.7, h.level)) * mix(0.7, 1.2, h.level));
         }
-        a *= h.opacity;
-        if (a < 0.002) return float4(0);
         float2 size = float2(mask.get_width(), mask.get_height());
         float2 p = (in.uv - 0.5) * size;            // y grows downward
-        float f = atan2(p.x, -p.y) / (2 * M_PI_F);  // 0 at the top, clockwise
-        f = fract(f + h.turn);
+        float g = atan2(p.x, -p.y) / (2 * M_PI_F);  // 0 at the top, clockwise, -0.5...0.5
+        // Lyrics: each word's ripple rolls from its own start round the edge, a sharp leading crest with fading
+        // crests behind it, easing out as it goes and fading in and out
+        float wave = 0;
+        float around = fract(g);                    // 0...1 clockwise from the top centre
+        for (int i = 0; i < h.waves; i++) {
+            float4 w = waves[i];
+            if (w.y <= 0) continue;
+            float dir = sign(w.w), span = abs(w.w);
+            float x = clamp(w.x / h.life, 0.0, 1.0);
+            float s = (around - w.z) * dir;
+            s -= floor(s + 0.5);                    // signed distance from the start, -0.5...0.5
+            float front = span * (1 - pow(1 - x, 1.7));
+            float dist = s - front;                 // > 0 ahead of the crest
+            float env = dist > 0 ? exp(-pow(dist / 0.035, 2.0)) : exp(-pow(dist / 0.16, 2.0));
+            float crests = dist > 0 ? 1.0 : 0.6 + 0.4 * cos(2 * M_PI_F * dist / 0.085);
+            float life = smoothstep(0.0, 0.12, x) * pow(1 - x, 1.3);
+            float started = smoothstep(-0.06, 0.02, s); // nothing behind where it began
+            wave += w.y * env * crests * life * started;
+        }
+        // Lyrics: over each sung line the light slowly breathes in, reaching further from the edge
+        if (h.breath > 0) a = min(1.0, pow(a, 1 - 0.22 * h.breath) * (1 + 0.15 * h.breath));
+        if (wave > 0) {
+            wave = min(wave, 1.2);
+            // where a ripple passes, the edge burns brighter and the light swells in a little
+            a = min(1.0, pow(a, 1 - 0.2 * min(wave, 1.0)) * (1 + 0.8 * wave));
+        }
+        a *= h.opacity;
+        if (a < 0.002) return float4(0);
+        float3 voice = float3(h.vr, h.vg, h.vb);
+        float f = fract(g + h.turn);
         float3 c = colors[0].rgb;
         for (int i = 1; i < h.count; i++) {
             if (f <= locs[i]) {
@@ -217,6 +289,12 @@ final class GlowView: NSView {
                 break;
             }
         }
+        // while someone sings the voice's colour floods out from where the section's ripples start (and drains back
+        // in the gaps), and the ripples themselves light up in it
+        float fromOrigin = abs(fract(around - h.origin + 0.5) - 0.5);   // 0...0.5 round the edge
+        float flood = h.vocal * (1 - smoothstep(h.vocal * 0.5 - 0.08, h.vocal * 0.5 + 0.02, fromOrigin));
+        c = mix(c, voice, 0.3 * flood);
+        c = mix(c, voice, clamp(wave, 0.0, 1.0) * 0.6);
         return float4(c * a, a);
     }
     """

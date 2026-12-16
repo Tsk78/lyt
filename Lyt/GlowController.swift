@@ -7,12 +7,14 @@ final class GlowController {
     private let settings: AppSettings
     private let player: PlayerBridge
     private let audio: AudioTap
+    private let pulse: LyricPulse
     private var windows: [CGDirectDisplayID: GlowWindow] = [:]
 
-    init(settings: AppSettings, player: PlayerBridge, audio: AudioTap) {
+    init(settings: AppSettings, player: PlayerBridge, audio: AudioTap, pulse: LyricPulse) {
         self.settings = settings
         self.player = player
         self.audio = audio
+        self.pulse = pulse
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
@@ -34,9 +36,10 @@ final class GlowController {
         // the light rests while nothing plays
         let moving = player.isPlaying
         // listen only while it's worth it: music playing and the light set to follow it
-        audio.want(.glow, prefs.lightOn && moving && prefs.motion == .musicSync)
+        let follows = prefs.motion == .musicSync || prefs.motion == .lyrics
+        audio.want(.glow, prefs.lightOn && moving && follows)
         // the tap may also be running for lyrics; follow the beat only when asked to
-        let beat = prefs.motion == .musicSync && audio.hearing == .listening
+        let beat = follows && audio.hearing == .listening
         let wanted = NSScreen.screens.filter { prefs.display == Prefs.allDisplays || String($0.displayID) == prefs.display }
         // a display that was chosen but is unplugged: light the main one rather than nothing
         let lit = wanted.isEmpty ? Array(NSScreen.screens.prefix(1)) : wanted
@@ -48,7 +51,7 @@ final class GlowController {
             windows[id] = nil
         }
         for screen in screens {
-            let window = windows[screen.displayID] ?? GlowWindow(meter: audio.meter)
+            let window = windows[screen.displayID] ?? GlowWindow(meter: audio.meter, pulse: pulse)
             windows[screen.displayID] = window
             window.show(on: screen, prefs: prefs, colors: colors, moving: moving, beat: beat)
         }
@@ -77,8 +80,8 @@ extension NSScreen {
 final class GlowWindow: NSWindow {
     private let glowView: GlowView
 
-    init(meter: SharedMeter) {
-        glowView = GlowView(meter: meter)
+    init(meter: SharedMeter, pulse: LyricPulse) {
+        glowView = GlowView(meter: meter, pulse: pulse)
         super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear

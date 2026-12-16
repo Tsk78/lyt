@@ -4,10 +4,11 @@ import Foundation
 // Decoding fills any missing key with its default, so settings saved by an older version still load.
 
 public enum AnimationMode: String, CaseIterable, Codable, Sendable {
-    case musicSync, flow, still
+    case musicSync, lyrics, flow, still
     public var label: String {
         switch self {
         case .musicSync: "Music Sync"
+        case .lyrics: "Lyrics"
         case .flow: "Flow"
         case .still: "Still"
         }
