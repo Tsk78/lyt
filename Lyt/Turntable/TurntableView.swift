@@ -40,7 +40,7 @@ struct TurntableView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let side = min(geo.size.height - 150, geo.size.width * (prefs.side == .nothing ? 0.9 : 0.58))
+            let side = min(geo.size.height - 180, geo.size.width * (prefs.side == .nothing ? 0.9 : 0.58))
             VStack(spacing: 0) {
                 HStack(spacing: 40) {
                     deck(side: max(240, side))
@@ -53,7 +53,7 @@ struct TurntableView: View {
                 .frame(maxHeight: .infinity)
                 if showCrate {
                     CrateShelf(crate: crate, player: player)
-                        .frame(height: 120)
+                        .frame(height: 150)
                 }
             }
         }
@@ -398,37 +398,175 @@ private struct SidePanel: View {
     }
 }
 
-/// Recent records standing in a crate: they lean back, and the one under the pointer stands up. Click to play it.
+/// Recent records on a wooden shelf: each sleeve stands on the plank with its record peeking out to the right.
+/// Pointing at one lifts it and slides the record out a little; clicking plays it. ‹ › page along the shelf.
 private struct CrateShelf: View {
     let crate: CrateStore
     let player: PlayerBridge
     @State private var hovered: String?
+    @State private var first: String?
+
+    private let sleeve: CGFloat = 82
+    /// how far each record shows past its sleeve, which is also the gap to the next sleeve
+    private var peek: CGFloat { sleeve * 0.42 }
+    private let plank: CGFloat = 34
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: -18) {
-                ForEach(crate.crate.records) { r in
-                    let up = hovered == r.id
-                    Group {
-                        if let img = crate.thumb(r) { Image(nsImage: img).resizable() } else { Color(white: 0.15) }
+        let records = crate.crate.records
+        ZStack(alignment: .bottom) {
+            ShelfPlank(height: plank)
+                .padding(.horizontal, 22)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: peek - 2) {
+                    ForEach(records) { r in
+                        ShelfRecord(cover: crate.thumb(r), size: sleeve, lifted: hovered == r.id)
+                            .onHover { hovered = $0 ? r.id : (hovered == r.id ? nil : hovered) }
+                            .onTapGesture { if let p = Player(rawValue: r.player) { player.send(.playTrack(r.trackID), to: p) } }
+                            .help("\(r.title) — \(r.artist)")
+                            .id(r.id)
                     }
-                    .frame(width: 84, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 2))
-                    .shadow(color: .black.opacity(0.6), radius: 6, x: 4, y: 4)
-                    .rotation3DEffect(.degrees(up ? 0 : -38), axis: (x: 0, y: 1, z: 0), anchor: .leading, perspective: 0.6)
-                    .offset(y: up ? -14 : 0)
-                    .zIndex(up ? 1 : 0)
-                    .onHover { hovered = $0 ? r.id : (hovered == r.id ? nil : hovered) }
-                    .onTapGesture { if let p = Player(rawValue: r.player) { player.send(.playTrack(r.trackID), to: p) } }
-                    .help("\(r.title) — \(r.artist)")
-                    .animation(.spring(duration: 0.3), value: up)
+                }
+                .scrollTargetLayout()
+                .padding(.leading, 52).padding(.trailing, 52 + peek)
+                .padding(.top, 18)
+                // the sleeves stand on the plank's top face
+                .padding(.bottom, plank - 8)
+            }
+            .scrollPosition(id: $first, anchor: .leading)
+            .scrollTargetBehavior(.viewAligned)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
+                                         .init(color: .black, location: 0.97), .init(color: .clear, location: 1)],
+                                 startPoint: .leading, endPoint: .trailing))
+            HStack {
+                Text("RECENTLY PLAYED")
+                    .font(.system(size: 10, weight: .semibold)).tracking(1.6)
+                    .foregroundStyle(Color(red: 0.93, green: 0.82, blue: 0.68).opacity(0.75))
+                Spacer()
+                if records.count > 1 {
+                    HStack(spacing: 14) {
+                        pageButton("chevron.left", by: -1, records: records)
+                        pageButton("chevron.right", by: 1, records: records)
+                    }
                 }
             }
-            .padding(.horizontal, 44).padding(.top, 18)
+            .padding(.horizontal, 50)
+            .frame(height: plank * 0.62)
+            .padding(.bottom, 2)
+            if records.isEmpty {
+                Text("Records you play will stand here.").font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 52).padding(.bottom, plank + 34)
+            }
         }
-        .overlay(alignment: .topLeading) {
-            if crate.crate.records.isEmpty {
-                Text("Records you play will collect here.").font(.callout).foregroundStyle(.secondary).padding(.leading, 44).padding(.top, 40)
+        .padding(.bottom, 14)
+    }
+
+    private func pageButton(_ symbol: String, by step: Int, records: [Crate.Record]) -> some View {
+        Button {
+            let i = records.firstIndex { $0.id == first } ?? 0
+            let perPage = 6
+            let j = min(max(0, i + step * perPage), max(0, records.count - 1))
+            withAnimation(.easeInOut(duration: 0.4)) { first = records[j].id }
+        } label: {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(red: 0.93, green: 0.82, blue: 0.68).opacity(0.8))
+                .frame(width: 18, height: 18).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(step < 0 ? "Earlier records" : "Later records")
+    }
+}
+
+/// A sleeve standing upright with its record half out to the right.
+private struct ShelfRecord: View {
+    let cover: NSImage?
+    let size: CGFloat
+    let lifted: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            VinylDisc(label: cover)
+                .frame(width: size * 0.94, height: size * 0.94)
+                .offset(x: size * (lifted ? 0.56 : 0.44))
+            Group {
+                if let cover { Image(nsImage: cover).resizable().interpolation(.high) } else { Color(white: 0.18) }
+            }
+            .frame(width: size, height: size)
+            .overlay(LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 1.5))
+            .shadow(color: .black.opacity(0.55), radius: 5, x: 3, y: 2)
+        }
+        .frame(width: size, height: size, alignment: .leading)
+        .offset(y: lifted ? -12 : 0)
+        .animation(.spring(duration: 0.3, bounce: 0.25), value: lifted)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A black record: a little sheen, fine grooves and the cover as its label.
+private struct VinylDisc: View {
+    let label: NSImage?
+
+    var body: some View {
+        GeometryReader { g in
+            let d = min(g.size.width, g.size.height)
+            ZStack {
+                Circle().fill(RadialGradient(colors: [Color(white: 0.16), Color(white: 0.07)], center: .center, startRadius: 0, endRadius: d / 2))
+                ForEach(0..<9) { k in
+                    Circle().stroke(Color.white.opacity(k % 2 == 0 ? 0.14 : 0.07), lineWidth: 0.7)
+                        .padding(d * (0.04 + CGFloat(k) * 0.034))
+                }
+                Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.22), .clear, .clear, .white.opacity(0.16), .clear],
+                                              center: .center))
+                Circle().stroke(Color.white.opacity(0.28), lineWidth: 1)
+                Group {
+                    if let label { Image(nsImage: label).resizable() } else { Color(white: 0.3) }
+                }
+                .frame(width: d * 0.36, height: d * 0.36)
+                .clipShape(Circle())
+                Circle().fill(Color.black).frame(width: d * 0.035, height: d * 0.035)
+            }
+            .frame(width: d, height: d)
+        }
+        .shadow(color: .black.opacity(0.5), radius: 3, x: 2, y: 1)
+    }
+}
+
+/// The plank the records stand on: a lit top face and a darker front, in warm wood.
+private struct ShelfPlank: View {
+    let height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // top face, seen from a little above
+            LinearGradient(colors: [Color(red: 0.55, green: 0.36, blue: 0.21), Color(red: 0.42, green: 0.26, blue: 0.14)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: height * 0.3)
+            // front edge
+            LinearGradient(colors: [Color(red: 0.36, green: 0.22, blue: 0.12), Color(red: 0.24, green: 0.14, blue: 0.07)],
+                           startPoint: .top, endPoint: .bottom)
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+        }
+        .frame(height: height)
+        .overlay(WoodGrain().opacity(0.25))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .shadow(color: .black.opacity(0.6), radius: 10, y: 6)
+    }
+}
+
+/// A few faint lengthwise streaks, the same every time.
+private struct WoodGrain: View {
+    var body: some View {
+        Canvas { ctx, size in
+            var seed: UInt64 = 0x5eed
+            func rnd() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 33) / CGFloat(1 << 31) }
+            for _ in 0..<26 {
+                let y = rnd() * size.height
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addCurve(to: CGPoint(x: size.width, y: y + (rnd() - 0.5) * 4),
+                              control1: CGPoint(x: size.width * 0.3, y: y + (rnd() - 0.5) * 5),
+                              control2: CGPoint(x: size.width * 0.7, y: y + (rnd() - 0.5) * 5))
+                ctx.stroke(path, with: .color(rnd() > 0.5 ? .black.opacity(0.5) : .white.opacity(0.25)), lineWidth: 0.5 + rnd())
             }
         }
     }
