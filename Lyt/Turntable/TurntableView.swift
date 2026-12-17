@@ -12,6 +12,7 @@ struct TurntableView: View {
     let player: PlayerBridge
     let lyrics: LyricsService
     let crate: CrateStore
+    let upNext: UpNextStore
     let sound: TurntableSound
 
     @State private var visible = true
@@ -52,7 +53,7 @@ struct TurntableView: View {
                 .padding(.horizontal, 44)
                 .frame(maxHeight: .infinity)
                 if showCrate {
-                    CrateShelf(crate: crate, player: player)
+                    CrateShelf(crate: crate, upNext: upNext, player: player, shows: $settings.prefs.turntable.shelf)
                         .frame(height: 150)
                 }
             }
@@ -400,13 +401,62 @@ private struct SidePanel: View {
     }
 }
 
-/// Recent records on a wooden shelf: each sleeve stands on the plank with its record peeking out to the right.
+/// Records on a wooden shelf: each sleeve stands on the plank with its record peeking out to the right.
+/// The shelf holds either what you played lately or Spotify's queue (the two labels at its front switch).
 /// Pointing at one lifts it and slides the record out a little; clicking plays it. ‹ › page along the shelf.
 private struct CrateShelf: View {
     let crate: CrateStore
+    let upNext: UpNextStore
     let player: PlayerBridge
+    @Binding var shows: TurntableShelf
     @State private var hovered: String?
     @State private var first: String?
+    /// The name written on the plank's front: the record pointed at, kept a moment after the pointer leaves so it
+    /// doesn't flicker while moving from one sleeve to the next.
+    @State private var named: String?
+
+    private struct Item: Identifiable {
+        let id: String
+        let cover: NSImage?
+        /// What the plank's front says while it's pointed at.
+        let name: String
+        /// Its place in the queue, from 1 (Up next only).
+        var order: Int? = nil
+        /// Its record is the one on the deck, so the sleeve stands empty.
+        var onDeck = false
+        let play: () -> Void
+    }
+
+    private static let wood = Color(red: 0.93, green: 0.82, blue: 0.68)
+
+    private var items: [Item] {
+        switch shows {
+        case .recent:
+            return crate.crate.records.map { r in
+                Item(id: r.id, cover: crate.thumb(r), name: Self.join(r.title, r.artist), onDeck: r.id == player.artKey) { [player] in
+                    if let p = Player(rawValue: r.player) { player.send(.playTrack(r.trackID), to: p) }
+                }
+            }
+        case .upNext:
+            guard upNext.ready else { return [] }
+            // when each one starts: what's left of this song, then the songs queued before it
+            var wait = player.now.map { max(0, $0.duration - $0.position(at: Date())) }
+            return upNext.items.enumerated().map { k, u in
+                let when = wait.map { "in " + Self.clock($0) }
+                if let w = wait, let d = u.duration { wait = w + d } else { wait = nil }
+                return Item(id: u.id, cover: upNext.cover(u), name: Self.join(u.title, u.artist, when), order: k + 1) { [upNext] in upNext.play(k) }
+            }
+        }
+    }
+
+    private static func join(_ parts: String?...) -> String {
+        parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    }
+
+    private static func clock(_ s: Double) -> String {
+        let t = Int(s.rounded())
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
 
     private let sleeve: CGFloat = 82
     /// how far each record shows past its sleeve, which is also the gap to the next sleeve
@@ -414,17 +464,17 @@ private struct CrateShelf: View {
     private let plank: CGFloat = 34
 
     var body: some View {
-        let records = crate.crate.records
+        let records = items
         ZStack(alignment: .bottom) {
             ShelfPlank(height: plank)
                 .padding(.horizontal, 22)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .bottom, spacing: peek - 2) {
                     ForEach(records) { r in
-                        ShelfRecord(cover: crate.thumb(r), size: sleeve, lifted: hovered == r.id)
+                        ShelfRecord(cover: r.cover, size: sleeve, lifted: hovered == r.id, order: r.order, onDeck: r.onDeck)
                             .onHover { hovered = $0 ? r.id : (hovered == r.id ? nil : hovered) }
-                            .onTapGesture { if let p = Player(rawValue: r.player) { player.send(.playTrack(r.trackID), to: p) } }
-                            .help("\(r.title) — \(r.artist)")
+                            .onTapGesture(perform: r.play)
+                            .accessibilityLabel(r.name)
                             .id(r.id)
                     }
                 }
@@ -439,11 +489,17 @@ private struct CrateShelf: View {
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
                                          .init(color: .black, location: 0.97), .init(color: .clear, location: 1)],
                                  startPoint: .leading, endPoint: .trailing))
-            HStack {
-                Text("RECENTLY PLAYED")
-                    .font(.system(size: 10, weight: .semibold)).tracking(1.6)
-                    .foregroundStyle(Color(red: 0.93, green: 0.82, blue: 0.68).opacity(0.75))
-                Spacer()
+            HStack(spacing: 18) {
+                ForEach([TurntableShelf.upNext, .recent], id: \.self) { tab($0) }
+                Rectangle().fill(Self.wood.opacity(0.25)).frame(width: 1, height: 10)
+                    .opacity(nameShown == nil ? 0 : 1)
+                Text((nameShown ?? " ").uppercased())
+                    .font(.system(size: 10, weight: .medium)).tracking(1.2)
+                    .foregroundStyle(Self.wood.opacity(0.85))
+                    .lineLimit(1).truncationMode(.tail)
+                    .opacity(nameShown == nil ? 0 : 1)
+                    .animation(.easeOut(duration: 0.15), value: nameShown == nil)
+                Spacer(minLength: 12)
                 if records.count > 1 {
                     HStack(spacing: 14) {
                         pageButton("chevron.left", by: -1, records: records)
@@ -455,14 +511,75 @@ private struct CrateShelf: View {
             .frame(height: plank * 0.62)
             .padding(.bottom, 2)
             if records.isEmpty {
-                Text("Records you play will stand here.").font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 52).padding(.bottom, plank + 34)
+                empty
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 52).padding(.bottom, plank + 22)
             }
         }
         .padding(.bottom, 14)
+        .animation(.easeInOut(duration: 0.25), value: shows)
+        .onChange(of: shows) { first = nil; named = nil }
+        // testing only: LYT_DEMO_HOVER=2 points at the third record
+        .onAppear {
+            if DemoSong.on, let k = ProcessInfo.processInfo.environment["LYT_DEMO_HOVER"].flatMap(Int.init), k < items.count {
+                hovered = items[k].id
+            }
+        }
+        .onChange(of: hovered) { _, now in
+            if let now { named = now; return }
+            let left = named
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if hovered == nil, named == left { named = nil }
+            }
+        }
+        // the queue changes with every song, and when you add to it in Spotify
+        .task(id: "\(shows == .upNext)|\(upNext.ready)|\(player.artKey ?? "")") {
+            guard shows == .upNext, upNext.ready else { return }
+            while !Task.isCancelled {
+                await upNext.refresh()
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
     }
 
-    private func pageButton(_ symbol: String, by step: Int, records: [Crate.Record]) -> some View {
+    private var nameShown: String? { named.flatMap { id in items.first { $0.id == id }?.name } }
+
+    /// One of the two labels at the shelf's front; the one showing is bright and underlined.
+    private func tab(_ t: TurntableShelf) -> some View {
+        Button { shows = t } label: {
+            Text(t.label.uppercased())
+                .font(.system(size: 10, weight: .semibold)).tracking(1.6)
+                .foregroundStyle(Self.wood.opacity(shows == t ? 0.9 : 0.4))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Self.wood.opacity(shows == t ? 0.7 : 0)).frame(height: 1).offset(y: 3)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .contextMenu {
+            if t == .upNext, upNext.account.state == .signedIn {
+                Button("Sign out of Spotify") { upNext.account.signOut() }
+            }
+        }
+    }
+
+    @ViewBuilder private var empty: some View {
+        switch shows {
+        case .recent:
+            Text("Records you play will stand here.").font(.callout).foregroundStyle(.secondary)
+        case .upNext:
+            if player.now?.player == .music {
+                Text("Up next works with Spotify. Music doesn't share its queue.").font(.callout).foregroundStyle(.secondary)
+            } else if upNext.ready {
+                Text(upNext.loaded ? "Nothing queued in Spotify." : "Reading your queue…").font(.callout).foregroundStyle(.secondary)
+            } else {
+                SpotifyConnect(account: upNext.account)
+            }
+        }
+    }
+
+    private func pageButton(_ symbol: String, by step: Int, records: [Item]) -> some View {
         Button {
             let i = records.firstIndex { $0.id == first } ?? 0
             let perPage = 6
@@ -478,17 +595,22 @@ private struct CrateShelf: View {
     }
 }
 
-/// A sleeve standing upright with its record half out to the right.
+/// A sleeve standing upright with its record half out to the right, or empty when its record is on the deck.
+/// Queued records carry a small round sticker with their place in line.
 private struct ShelfRecord: View {
     let cover: NSImage?
     let size: CGFloat
     let lifted: Bool
+    var order: Int? = nil
+    var onDeck = false
 
     var body: some View {
         ZStack(alignment: .leading) {
             VinylDisc(label: cover)
                 .frame(width: size * 0.94, height: size * 0.94)
                 .offset(x: size * (lifted ? 0.56 : 0.44))
+                .opacity(onDeck ? 0 : 1)
+                .animation(.easeInOut(duration: 0.4), value: onDeck)
             Group {
                 if let cover { Image(nsImage: cover).resizable().interpolation(.high) } else { Color(white: 0.18) }
             }
@@ -496,6 +618,17 @@ private struct ShelfRecord: View {
             .overlay(LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipShape(RoundedRectangle(cornerRadius: 1.5))
             .shadow(color: .black.opacity(0.55), radius: 5, x: 3, y: 2)
+            .overlay(alignment: .topLeading) {
+                if let order {
+                    Text("\(order)")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(Color(red: 0.27, green: 0.17, blue: 0.09))
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(Color(red: 0.93, green: 0.85, blue: 0.72)))
+                        .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                        .padding(5)
+                }
+            }
         }
         .frame(width: size, height: size, alignment: .leading)
         .offset(y: lifted ? -12 : 0)
@@ -618,5 +751,48 @@ struct WindowVisibility: NSViewRepresentable {
         }
         private var timer: Timer?
         private var last: Bool?
+    }
+}
+
+/// Signing in to Spotify from the shelf: paste a client ID from your own Spotify developer app, then sign in in the browser.
+private struct SpotifyConnect: View {
+    @Bindable var account: SpotifyAccount
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            switch account.state {
+            case .waiting:
+                HStack(spacing: 10) {
+                    Text("Finish signing in to Spotify in your browser.").font(.callout)
+                    Button("Cancel") { account.signOut() }.controlSize(.small)
+                }
+            default:
+                Text("Spotify keeps its queue to itself. Sign in once and the shelf shows what's next.").font(.callout)
+                HStack(spacing: 8) {
+                    TextField("Client ID", text: $account.clientID)
+                        .textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 250)
+                        .onSubmit(account.signIn)
+                    Button("Sign in", action: account.signIn).controlSize(.small)
+                        .disabled(account.clientID.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if case .failed(let why) = account.state {
+                        Text(why).font(.caption).foregroundStyle(Color(red: 1, green: 0.6, blue: 0.5))
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text("Get one by creating an app at")
+                    Link("developer.spotify.com", destination: URL(string: "https://developer.spotify.com/dashboard")!)
+                    Text("with Web API and the redirect URI")
+                    Button(copied ? "copied" : SpotifyAccount.redirect) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(SpotifyAccount.redirect, forType: .string)
+                        copied = true
+                    }
+                    .buttonStyle(.plain).underline().help("Copy")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .foregroundStyle(.primary)
     }
 }

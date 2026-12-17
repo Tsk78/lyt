@@ -22,6 +22,7 @@ final class AppSettings {
             var p = Prefs()
             if let s = ProcessInfo.processInfo.environment["LYT_DEMO_STYLE"].flatMap(LyricStyle.init(rawValue:)) { p.lyrics.style = s }
             if let m = ProcessInfo.processInfo.environment["LYT_DEMO_MOTION"].flatMap(AnimationMode.init(rawValue:)) { p.motion = m }
+            if let t = ProcessInfo.processInfo.environment["LYT_DEMO_SHELF"].flatMap(TurntableShelf.init(rawValue:)) { p.turntable.shelf = t }
             prefs = p
             return
         }

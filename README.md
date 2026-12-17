@@ -20,7 +20,8 @@
 ---
 
 Lyt lives in the menu bar and follows **Spotify** or **Apple Music**. It needs no account, no microphone and no cloud
-service: the beat comes from the sound your Mac is already playing, and nothing is recorded or saved.
+service: the beat comes from the sound your Mac is already playing, and nothing is recorded or saved. The one
+exception you can choose: sign in to Spotify to see your queue on the turntable's shelf.
 
 ## Features
 
@@ -68,11 +69,17 @@ so a verse and the chorus never look quite the same:
 - **Your look.** Size, font, text and highlight colours, or colours matched to the cover.
 
 ### Turntable
-<p align="center"><img src="docs/turntable.jpg" alt="The turntable window: a record with the cover as its label, a tonearm, and lyrics beside it" width="820"></p>
+<p align="center"><img src="docs/turntable.jpg" alt="The turntable window: a record with the cover as its label, a tonearm, lyrics beside it, and the songs up next on a shelf below" width="820"></p>
 
 A record with the cover as its label. Drag the arm onto the record to play and lift it to pause, with needle-drop
-sound, crackle and trackpad haptics. Flip back through recently played records, choose the record's colour and
-finish, or switch to a clock for a Mac left on a desk.
+sound, crackle and trackpad haptics. Choose the record's colour and finish, or switch to a clock for a Mac left on a
+desk.
+
+The shelf below holds either your recently played records or Spotify's queue. Point at a record to see its name on
+the shelf's edge; in the queue, each one shows its place in line and when it starts, and clicking skips ahead to it.
+Spotify keeps its queue out of AppleScript, so Up next asks you to sign in once with the client ID of a free Spotify
+developer app (with Web API, and `http://127.0.0.1:43117/callback` as its redirect URI). The developer app's owner
+needs Spotify Premium.
 
 ### Desktop vinyl
 <p align="center"><img src="docs/vinyl.jpg" alt="A desk scene as the wallpaper: a turntable playing the current album, its sleeve on a ledge, a lamp" width="820"></p>
@@ -121,7 +128,12 @@ LYT_DEMO=1 build/Build/Products/Release/Lyt.app/Contents/MacOS/Lyt --open-player
 ## Privacy
 
 - Audio is analysed in memory for the beat and, for plain lyrics, for timing. Nothing is recorded, saved or sent.
-- To find lyrics, the song's title, artist and length go to [LRCLIB](https://lrclib.net). Nothing else leaves your Mac.
+- To find lyrics, the song's title, artist and length go to [LRCLIB](https://lrclib.net).
+- Only if you sign in to Spotify for the turntable's Up next shelf, Lyt asks Spotify's Web API for your queue. It asks
+  only to read what's playing, keeps the sign-in in your Keychain and never logs it.
+- Covers come from the player's own artwork link; when there's none, the artist and album are looked up on Apple's
+  iTunes Search.
+- Nothing else leaves your Mac.
 - Timing from Spotify's lyrics is read from Spotify's window on your Mac, through Accessibility. Spotify's text isn't
   saved or logged; only the timing is kept.
 - Timing learned for a song is saved locally, in `~/Library/Application Support/io.github.tsk78.lyt/`.

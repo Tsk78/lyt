@@ -45,3 +45,5 @@ Unsplash License (https://unsplash.com/license). Each photographer is named in `
 - Lyrics come from **LRCLIB** (https://lrclib.net). Only a song's title, artist and length are sent.
 - Covers for songs whose player doesn't supply one come from Apple's public iTunes Search API.
 - Maps in the Map style and Thread location cards are drawn by Apple's MapKit.
+- The turntable's Up next shelf, only once you sign in, reads your queue from the **Spotify Web API**
+  (https://developer.spotify.com), with your own developer app's client ID.

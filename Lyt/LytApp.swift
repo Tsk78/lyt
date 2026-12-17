@@ -57,9 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private lazy var crate = CrateStore(player: player)
+    private lazy var upNext = UpNextStore(account: SpotifyAccount(), player: player)
     private let turntableSound = TurntableSound()
     private lazy var turntableWindow = BleedWindowController(autosaveName: "LytTurntable") { [unowned self] in
-        AnyView(TurntableView(settings: settings, player: player, lyrics: lyrics, crate: crate, sound: turntableSound))
+        AnyView(TurntableView(settings: settings, player: player, lyrics: lyrics, crate: crate, upNext: upNext, sound: turntableSound))
     }
 
     func openPlayer() { playerWindow.show() }

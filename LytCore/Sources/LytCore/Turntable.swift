@@ -13,6 +13,8 @@ public struct TurntablePrefs: Codable, Equatable, Sendable {
     public var speed: VinylSpeed = .rpm33
     /// What sits beside the record.
     public var side: TurntableSide = .lyrics
+    /// What stands on the shelf below the record.
+    public var shelf: TurntableShelf = .recent
 
     public init() {}
 
@@ -25,12 +27,18 @@ public struct TurntablePrefs: Codable, Equatable, Sendable {
         haptics = (try? c.decodeIfPresent(Bool.self, forKey: .haptics)) ?? d.haptics
         speed = (try? c.decodeIfPresent(VinylSpeed.self, forKey: .speed)) ?? d.speed
         side = (try? c.decodeIfPresent(TurntableSide.self, forKey: .side)) ?? d.side
+        shelf = (try? c.decodeIfPresent(TurntableShelf.self, forKey: .shelf)) ?? d.shelf
     }
 }
 
 public enum TurntableSide: String, Codable, CaseIterable, Sendable {
     case lyrics, clock, nothing
     public var label: String { switch self { case .lyrics: "Lyrics"; case .clock: "Clock"; case .nothing: "Nothing" } }
+}
+
+public enum TurntableShelf: String, Codable, CaseIterable, Sendable {
+    case recent, upNext
+    public var label: String { switch self { case .recent: "Recently played"; case .upNext: "Up next" } }
 }
 
 /// Where the tonearm points, in degrees turned clockwise from its rest (0, off the record).
