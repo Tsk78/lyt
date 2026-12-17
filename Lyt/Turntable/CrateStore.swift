@@ -8,6 +8,8 @@ import Observation
 final class CrateStore {
     private(set) var crate = Crate()
     @ObservationIgnored private var thumbs: [String: NSImage] = [:]
+    /// The cover last saved for the record on top, to notice when the player hands over a corrected one.
+    @ObservationIgnored private var savedArt: [String: NSImage] = [:]
     @ObservationIgnored private let player: PlayerBridge
     @ObservationIgnored private let dir: URL
     @ObservationIgnored private var file: URL { dir.appendingPathComponent("crate.json") }
@@ -38,6 +40,7 @@ final class CrateStore {
     private func follow() {
         withObservationTracking {
             _ = player.artKey
+            _ = player.now?.title
         } onChange: { [weak self] in
             Task { @MainActor in self?.capture(); self?.follow() }
         }
@@ -47,8 +50,11 @@ final class CrateStore {
     private func capture() {
         guard let n = player.now, let art = player.art else { return }
         let r = Crate.Record(player: n.player.rawValue, trackID: n.trackID, title: n.title, artist: n.artist, album: n.album)
-        guard player.artKey == r.id, crate.records.first?.id != r.id else { return }
-        if thumbs[r.id] == nil, let jpg = Self.jpeg(art, side: 260) {
+        // a record already on top is saved again when its title or cover changes: the player can name a new song
+        // with the last one's details for a moment
+        guard player.artKey == r.id, crate.records.first != r || savedArt[r.id] !== art else { return }
+        savedArt = [r.id: art]
+        if let jpg = Self.jpeg(art, side: 260) {
             try? jpg.write(to: thumbURL(r.id))
             thumbs[r.id] = NSImage(data: jpg)
         }

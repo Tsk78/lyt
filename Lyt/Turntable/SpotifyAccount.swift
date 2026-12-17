@@ -26,11 +26,16 @@ final class SpotifyAccount {
     private(set) var state: State = .signedOut
 
     @ObservationIgnored private var access: (token: String, until: Date)?
+    /// Read from the Keychain once per launch, then kept here, so macOS asks at most once.
+    @ObservationIgnored private var refreshToken: String?
+    /// One renewal at a time: queue reads that start together share it.
+    @ObservationIgnored private var renewing: Task<String?, Never>?
     @ObservationIgnored private var catcher: LoopbackCatcher?
 
     init() {
         clientID = UserDefaults.standard.string(forKey: Self.clientKey) ?? ""
-        if !DemoSong.on, Keychain.read(Self.keychainService) != nil { state = .signedIn }
+        // only whether the item is there: reading its secret would ask for the Keychain password at every launch
+        if !DemoSong.on, Keychain.exists(Self.keychainService) { state = .signedIn }
     }
 
     // MARK: - signing in
@@ -74,7 +79,7 @@ final class SpotifyAccount {
     func signOut() {
         catcher?.stop()
         Keychain.delete(Self.keychainService)
-        access = nil
+        access = nil; refreshToken = nil; renewing = nil
         state = .signedOut
     }
 
@@ -117,16 +122,24 @@ final class SpotifyAccount {
 
     private func validToken() async -> String? {
         if let a = access, a.until > Date().addingTimeInterval(30) { return a.token }
-        guard let refresh = Keychain.read(Self.keychainService) else { state = .signedOut; return nil }
-        do {
-            try await token(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID.trimmingCharacters(in: .whitespaces)])
-            return access?.token
-        } catch let f as Failure where f.message == Failure.revoked {
-            signOut()
-            return nil
-        } catch {
-            return nil
+        if let renewing { return await renewing.value }
+        let task = Task<String?, Never> {
+            if refreshToken == nil { refreshToken = Keychain.read(Self.keychainService) }
+            guard let refresh = refreshToken else { state = .signedOut; return nil }
+            do {
+                try await token(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID.trimmingCharacters(in: .whitespaces)])
+                return access?.token
+            } catch let f as Failure where f.message == Failure.revoked {
+                signOut()
+                return nil
+            } catch {
+                return nil
+            }
         }
+        renewing = task
+        let t = await task.value
+        renewing = nil
+        return t
     }
 
     private func token(_ form: [String: String]) async throws {
@@ -144,7 +157,11 @@ final class SpotifyAccount {
             throw Failure("Spotify didn't sign you in.")
         }
         access = (token, Date().addingTimeInterval(TimeInterval(json["expires_in"] as? Int ?? 3600)))
-        if let refresh = json["refresh_token"] as? String { Keychain.save(refresh, service: Self.keychainService) }
+        // Spotify may hand over a new refresh token; it's written only when it actually changed
+        if let refresh = json["refresh_token"] as? String, refresh != refreshToken {
+            refreshToken = refresh
+            Keychain.save(refresh, service: Self.keychainService)
+        }
     }
 
     private struct Failure: Error {
@@ -177,11 +194,21 @@ private enum Keychain {
         return String(data: d, encoding: .utf8)
     }
 
-    static func save(_ value: String, service: String) {
-        delete(service)
+    static func exists(_ service: String) -> Bool {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: "refresh", kSecValueData as String: Data(value.utf8)]
-        SecItemAdd(q as CFDictionary, nil)
+                                kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Changes the item in place when it's there (one prompt at most), and adds it when it isn't.
+    static func save(_ value: String, service: String) {
+        let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        let status = SecItemUpdate(match as CFDictionary, [kSecValueData as String: Data(value.utf8)] as CFDictionary)
+        guard status == errSecItemNotFound else { return }
+        var add = match
+        add[kSecAttrAccount as String] = "refresh"
+        add[kSecValueData as String] = Data(value.utf8)
+        SecItemAdd(add as CFDictionary, nil)
     }
 
     static func delete(_ service: String) {

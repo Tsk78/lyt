@@ -79,7 +79,8 @@ The shelf below holds either your recently played records or Spotify's queue. Po
 the shelf's edge; in the queue, each one shows its place in line and when it starts, and clicking skips ahead to it.
 Spotify keeps its queue out of AppleScript, so Up next asks you to sign in once with the client ID of a free Spotify
 developer app (with Web API, and `http://127.0.0.1:43117/callback` as its redirect URI). The developer app's owner
-needs Spotify Premium.
+needs Spotify Premium. macOS then asks once whether Lyt may use the sign-in it saved in your Keychain; choose Always
+Allow. A build you sign ad hoc counts as a new app, so it asks again after each rebuild.
 
 ### Desktop vinyl
 <p align="center"><img src="docs/vinyl.jpg" alt="A desk scene as the wallpaper: a turntable playing the current album, its sleeve on a ledge, a lamp" width="820"></p>

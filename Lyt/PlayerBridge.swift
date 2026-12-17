@@ -200,9 +200,12 @@ final class PlayerBridge {
             return
         }
         let key = "\(n.player.rawValue):\(n.trackID)"
-        guard key != artFor else { return }
-        artFor = key
-        Task { await loadArt(for: n, key: key) }
+        // Spotify can report a new song's id while still giving the last song's cover link (and title) for a read or
+        // two, so the cover is loaded again whenever the link changes, not only when the song does
+        let source = "\(key)|\(n.artworkURL?.absoluteString ?? "\(n.artist)|\(n.album)")"
+        guard source != artFor else { return }
+        artFor = source
+        Task { await loadArt(for: n, key: key, source: source) }
     }
 
     /// Lyt asked the player to seek: show the new spot now, rather than at the next read.
@@ -222,7 +225,7 @@ final class PlayerBridge {
         moveLocally(to: n.position(at: Date()) + seconds)
     }
 
-    private func loadArt(for n: NowPlaying, key: String) async {
+    private func loadArt(for n: NowPlaying, key: String, source: String) async {
         var image: NSImage?
         if let url = n.artworkURL {
             image = await Self.fetchImage(url)
@@ -230,7 +233,7 @@ final class PlayerBridge {
             image = NSImage(data: data)
         }
         if image == nil { image = await Self.lookUpCover(artist: n.artist, album: n.album) }
-        guard artFor == key else { return } // the song changed while we were looking
+        guard artFor == source else { return } // the song (or its cover) changed while we were looking
         art = image
         artColors = image.flatMap(Self.colors(of:))
         artKey = key
